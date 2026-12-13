@@ -417,7 +417,7 @@ class PremiumSystem(commands.Cog):
             await ctx.send(f"{f_red} **Access Restriction Fault:** The requested action requires elevation privileges matching the system root developer.")
 
 if __name__ == "__main__":
-    bot = Alisha()
+    bot = ALISHA()
     token = os.getenv("TOKEN")
     if token:
         bot.run(token)
