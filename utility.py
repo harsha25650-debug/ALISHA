@@ -59,8 +59,21 @@ class Utility(commands.Cog):
         return self.is_owner_user(user_id) or user_id in self.authorized_users
 
     def is_owner_protected(self, target_id: int, requester_id: int) -> bool:
-        # Agar target owner hai aur requester khud owner nahi hai, toh block karein
         return self.is_owner_user(target_id) and not self.is_owner_user(requester_id)
+
+    # 🔄 OWNER COMMAND: FORCE SYNC SLASH COMMANDS
+    @commands.command(name="sync")
+    async def sync_commands(self, ctx: commands.Context):
+        if not self.is_owner_user(ctx.author.id):
+            return
+        try:
+            # Current server mein instant sync + global sync
+            self.bot.tree.copy_global_to(guild=ctx.guild)
+            guild_synced = await self.bot.tree.sync(guild=ctx.guild)
+            global_synced = await self.bot.tree.sync()
+            await ctx.send(f"✅ **Synced:** `{len(guild_synced)}` server slash commands & `{len(global_synced)}` global slash commands!")
+        except Exception as e:
+            await ctx.send(f"⚠️ **Sync Error:** `{e}`")
 
     # 📢 HYBRID: SAY COMMAND
     @commands.hybrid_command(name="say", description="Execute a system text message broadcast via the application engine.")
@@ -85,59 +98,65 @@ class Utility(commands.Cog):
         v = getattr(self.bot, 'emojis_dict', {}).get("verified", "✅")
         f_red = getattr(self.bot, 'emojis_dict', {}).get("fire_red_pastel", "❌")
         dot = getattr(self.bot, 'emojis_dict', {}).get("spider_red_dot", "⚠️")
+        is_slash = ctx.interaction is not None
 
         if not self.has_dm_permission(ctx.author.id):
-            return await ctx.send(f"{f_red} **Access Denied:** You do not have DM module clearance.", ephemeral=True)
+            return await ctx.send(f"{f_red} **Access Denied:** You do not have DM module clearance.", ephemeral=is_slash)
 
-        await ctx.defer(ephemeral=True)
+        await ctx.defer(ephemeral=is_slash)
 
         try:
             await user.send(message)
-            await ctx.send(f"{v} **Transmission Complete:** Message successfully routed to `{user.name}`.", ephemeral=True)
+            await ctx.send(f"{v} **Transmission Complete:** Message successfully routed to `{user.name}`.", ephemeral=is_slash)
         except discord.Forbidden:
-            await ctx.send(f"{f_red} **Delivery Protocol Failure:** Target system endpoints for `{user.name}` are restricted or private DMs are disabled.", ephemeral=True)
+            await ctx.send(f"{f_red} **Delivery Protocol Failure:** Target system endpoints for `{user.name}` are restricted or private DMs are disabled.", ephemeral=is_slash)
         except Exception as e:
-            await ctx.send(f"{dot} **Internal Operation Fault:** Asynchronous routing exception detected: `{str(e)}`", ephemeral=True)
+            await ctx.send(f"{dot} **Internal Operation Fault:** Asynchronous routing exception detected: `{str(e)}`", ephemeral=is_slash)
 
     # 🔑 HYBRID: DM ACCESS COMMAND (Owner Only - Toggle Access)
     @commands.hybrid_command(name="dmaccess", description="Grant or revoke DM inspection and transmission clearance for a user.")
     @app_commands.describe(user="Target user to toggle DM module access.")
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    @app_commands.allowed_installs(guilds=True, users=True)
     async def dmaccess(self, ctx: commands.Context, user: discord.User):
         v = getattr(self.bot, 'emojis_dict', {}).get("verified", "✅")
         f_red = getattr(self.bot, 'emojis_dict', {}).get("fire_red_pastel", "❌")
+        is_slash = ctx.interaction is not None
 
         is_owner = self.is_owner_user(ctx.author.id) or await self.bot.is_owner(ctx.author)
         if not is_owner:
-            return await ctx.send(f"{f_red} **Authorization Failed:** Only the system owner can modify DM access permissions.", ephemeral=True)
+            return await ctx.send(f"{f_red} **Authorization Failed:** Only the system owner can modify DM access permissions.", ephemeral=is_slash)
 
         if user.id in self.authorized_users:
             self.authorized_users.remove(user.id)
             self.save_json_set(ACCESS_FILE, self.authorized_users)
-            await ctx.send(f"{f_red} **Access Revoked:** DM module clearance removed for `{user.name}` (`{user.id}`).", ephemeral=True)
+            await ctx.send(f"{f_red} **Access Revoked:** DM module clearance removed for `{user.name}` (`{user.id}`).", ephemeral=is_slash)
         else:
             self.authorized_users.add(user.id)
             self.save_json_set(ACCESS_FILE, self.authorized_users)
-            await ctx.send(f"{v} **Access Granted:** DM module clearance assigned to `{user.name}` (`{user.id}`).", ephemeral=True)
+            await ctx.send(f"{v} **Access Granted:** DM module clearance assigned to `{user.name}` (`{user.id}`).", ephemeral=is_slash)
 
     # 📡 HYBRID: DMLOGHERE COMMAND (Live DM Bridge)
     @commands.hybrid_command(name="dmloghere", description="Stream live DMs from a target user into this channel and reply directly.")
     @app_commands.describe(user="The target user whose DMs to stream into this channel.")
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    @app_commands.allowed_installs(guilds=True, users=True)
     async def dmloghere(self, ctx: commands.Context, user: discord.User):
         v = getattr(self.bot, 'emojis_dict', {}).get("verified", "✅")
         f_red = getattr(self.bot, 'emojis_dict', {}).get("fire_red_pastel", "❌")
+        is_slash = ctx.interaction is not None
 
         if not self.has_dm_permission(ctx.author.id):
-            return await ctx.send(f"{f_red} **Access Denied:** You do not have DM bridge clearance.", ephemeral=True)
+            return await ctx.send(f"{f_red} **Access Denied:** You do not have DM bridge clearance.", ephemeral=is_slash)
 
         if self.is_owner_protected(user.id, ctx.author.id):
-            return await ctx.send(f"{f_red} **Security Lock:** Owner DM channels are encrypted and locked from external inspection.", ephemeral=True)
+            return await ctx.send(f"{f_red} **Security Lock:** Owner DM channels are encrypted and locked from external inspection.", ephemeral=is_slash)
 
         if not ctx.guild:
-            return await ctx.send(f"{f_red} **Invalid Context:** Run this command inside a server text channel.", ephemeral=True)
+            return await ctx.send(f"{f_red} **Invalid Context:** Run this command inside a server text channel.", ephemeral=is_slash)
 
         target_key = str(user.id)
 
-        # Toggle logic: Agar pehle se isi channel mein active hai toh band karein
         if self.dm_log_channels.get(target_key) == ctx.channel.id:
             del self.dm_log_channels[target_key]
             self.save_json_dict(LOG_ROUTES_FILE, self.dm_log_channels)
@@ -153,18 +172,21 @@ class Utility(commands.Cog):
     # 👀 HYBRID: DMPEEK COMMAND
     @commands.hybrid_command(name="dmpeek", aliases=["dmpeak"], description="Inspect recent direct message history with a target user.")
     @app_commands.describe(user="The target user whose DM history to inspect.", limit="Number of recent messages to fetch (max 50).")
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    @app_commands.allowed_installs(guilds=True, users=True)
     async def dmpeek(self, ctx: commands.Context, user: discord.User, limit: int = 45):
         f_red = getattr(self.bot, 'emojis_dict', {}).get("fire_red_pastel", "❌")
         dot = getattr(self.bot, 'emojis_dict', {}).get("spider_red_dot", "⚠️")
+        is_slash = ctx.interaction is not None
 
         if not self.has_dm_permission(ctx.author.id):
-            return await ctx.send(f"{f_red} **Access Denied:** You do not have DM inspection clearance.", ephemeral=True)
+            return await ctx.send(f"{f_red} **Access Denied:** You do not have DM inspection clearance.", ephemeral=is_slash)
 
         if self.is_owner_protected(user.id, ctx.author.id):
-            return await ctx.send(f"{f_red} **Security Lock:** Owner DM logs are restricted and cannot be accessed.", ephemeral=True)
+            return await ctx.send(f"{f_red} **Security Lock:** Owner DM logs are restricted and cannot be accessed.", ephemeral=is_slash)
 
         limit = max(1, min(limit, 50))
-        await ctx.defer(ephemeral=True)
+        await ctx.defer(ephemeral=is_slash)
 
         try:
             dm_channel = user.dm_channel or await user.create_dm()
@@ -172,7 +194,7 @@ class Utility(commands.Cog):
             history.reverse()
 
             if not history:
-                return await ctx.send(f"{dot} **Empty Log:** No DM history found with `{user.name}`.", ephemeral=True)
+                return await ctx.send(f"{dot} **Empty Log:** No DM history found with `{user.name}`.", ephemeral=is_slash)
 
             lines = []
             user_msg_map = {}
@@ -199,54 +221,56 @@ class Utility(commands.Cog):
             header = f"📩 **DM History with `{user.name}`:**\n\n"
 
             if len(header + output) <= 1950:
-                await ctx.send(header + output, ephemeral=True)
+                await ctx.send(header + output, ephemeral=is_slash)
             else:
-                await ctx.send(f"📩 **DM History with `{user.name}`:**", ephemeral=True)
+                await ctx.send(f"📩 **DM History with `{user.name}`:**", ephemeral=is_slash)
                 for i in range(0, len(output), 1900):
-                    await ctx.send(output[i:i+1900], ephemeral=True)
+                    await ctx.send(output[i:i+1900], ephemeral=is_slash)
 
         except discord.Forbidden:
-            await ctx.send(f"{f_red} **Access Error:** Unable to read DM channel for `{user.name}`.", ephemeral=True)
+            await ctx.send(f"{f_red} **Access Error:** Unable to read DM channel for `{user.name}`.", ephemeral=is_slash)
         except Exception as e:
-            await ctx.send(f"{dot} **Internal Operation Fault:** `{str(e)}`", ephemeral=True)
+            await ctx.send(f"{dot} **Internal Operation Fault:** `{str(e)}`", ephemeral=is_slash)
 
     # 💬 HYBRID: REPLYDM COMMAND
     @commands.hybrid_command(name="replydm", description="Reply directly to a specific numbered message from your last dmpeek session.")
     @app_commands.describe(msg_number="The message index number shown in dmpeek.", reply_text="The reply payload to transmit.")
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    @app_commands.allowed_installs(guilds=True, users=True)
     async def replydm(self, ctx: commands.Context, msg_number: int, *, reply_text: str):
         v = getattr(self.bot, 'emojis_dict', {}).get("verified", "✅")
         f_red = getattr(self.bot, 'emojis_dict', {}).get("fire_red_pastel", "❌")
         dot = getattr(self.bot, 'emojis_dict', {}).get("spider_red_dot", "⚠️")
+        is_slash = ctx.interaction is not None
 
         if not self.has_dm_permission(ctx.author.id):
-            return await ctx.send(f"{f_red} **Access Denied:** You do not have DM transmission clearance.", ephemeral=True)
+            return await ctx.send(f"{f_red} **Access Denied:** You do not have DM transmission clearance.", ephemeral=is_slash)
 
         session = self.dm_cache.get(ctx.author.id)
         if not session:
-            return await ctx.send(f"{dot} **Session Expired:** Run `dmpeek @user` first to load message indices.", ephemeral=True)
+            return await ctx.send(f"{dot} **Session Expired:** Run `dmpeek @user` first to load message indices.", ephemeral=is_slash)
 
         target_user = session["user"]
         if self.is_owner_protected(target_user.id, ctx.author.id):
-            return await ctx.send(f"{f_red} **Security Lock:** Owner DMs are protected.", ephemeral=True)
+            return await ctx.send(f"{f_red} **Security Lock:** Owner DMs are protected.", ephemeral=is_slash)
 
         target_msg = session["messages"].get(msg_number)
         if not target_msg:
-            return await ctx.send(f"{f_red} **Invalid Index:** Message `{msg_number}` not found in the active session.", ephemeral=True)
+            return await ctx.send(f"{f_red} **Invalid Index:** Message `{msg_number}` not found in the active session.", ephemeral=is_slash)
 
-        await ctx.defer(ephemeral=True)
+        await ctx.defer(ephemeral=is_slash)
 
         try:
             await target_msg.reply(reply_text)
-            await ctx.send(f"{v} **Reply Transmitted:** Replied to `{target_user.name}` (`#{msg_number}`): *{reply_text}*", ephemeral=True)
+            await ctx.send(f"{v} **Reply Transmitted:** Replied to `{target_user.name}` (`#{msg_number}`): *{reply_text}*", ephemeral=is_slash)
         except discord.Forbidden:
-            await ctx.send(f"{f_red} **Delivery Failure:** `{target_user.name}` has DMs disabled or blocked the bot.", ephemeral=True)
+            await ctx.send(f"{f_red} **Delivery Failure:** `{target_user.name}` has DMs disabled or blocked the bot.", ephemeral=is_slash)
         except Exception as e:
-            await ctx.send(f"{dot} **Internal Operation Fault:** `{str(e)}`", ephemeral=True)
+            await ctx.send(f"{dot} **Internal Operation Fault:** `{str(e)}`", ephemeral=is_slash)
 
     # 🔄 LISTENER: LIVE DM INCOMING & DIRECT REPLY BRIDGE
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
-        # Bot ke messages ignore karein (lekin agar bot ne kisi ko DM bheja hai toh log channel mein dikha dein)
         if message.author == self.bot.user:
             if isinstance(message.channel, discord.DMChannel) and message.channel.recipient:
                 recipient_id = str(message.channel.recipient.id)
@@ -261,7 +285,6 @@ class Utility(commands.Cog):
         if isinstance(message.channel, discord.DMChannel):
             sender_id = str(message.author.id)
 
-            # Owner ke DMs kabhi bhi kisi channel mein log nahi honge
             if self.is_owner_user(message.author.id):
                 return
 
@@ -274,7 +297,6 @@ class Utility(commands.Cog):
                         content += f" {urls}"
 
                     sent_log = await log_channel.send(f"**{message.author.name}:** {content}")
-                    # Is log message ki ID ko original DM message ke saath link karein
                     self.forwarded_msg_map[sent_log.id] = (message.author.id, message.id)
             return
 
@@ -295,11 +317,9 @@ class Utility(commands.Cog):
                     dm_channel = target_user.dm_channel or await target_user.create_dm()
 
                     try:
-                        # Original DM message ko quote/reply karte hue bhejein
                         orig_msg = await dm_channel.fetch_message(original_dm_id)
                         await orig_msg.reply(message.content)
                     except Exception:
-                        # Fallback agar original DM fetch na ho paye
                         await dm_channel.send(message.content)
 
                     await message.add_reaction("✅")
@@ -317,12 +337,13 @@ class Utility(commands.Cog):
     @replydm.error
     async def utility_error(self, ctx: commands.Context, error: Exception):
         dot = getattr(self.bot, 'emojis_dict', {}).get("spider_red_dot", "⚠️")
+        is_slash = ctx.interaction is not None
 
         if isinstance(error, commands.MissingRequiredArgument):
             f_purple = getattr(self.bot, 'emojis_dict', {}).get("fire_purple", "⚠️")
-            await ctx.send(f"{f_purple} **Argument Configuration Error:** The requested module execution requires additional parameters.", ephemeral=True)
+            await ctx.send(f"{f_purple} **Argument Configuration Error:** The requested module execution requires additional parameters.", ephemeral=is_slash)
         else:
-            await ctx.send(f"{dot} **Execution Exception Triggered:** `{str(error)}`", ephemeral=True)
+            await ctx.send(f"{dot} **Execution Exception Triggered:** `{str(error)}`", ephemeral=is_slash)
 
 
 async def setup(bot):
