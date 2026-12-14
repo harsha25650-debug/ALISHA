@@ -1,4 +1,4 @@
-import discord  # Fixed lowercase import syntax
+import discord
 import os
 import asyncio
 import json
@@ -175,7 +175,10 @@ class ALISHA(commands.Bot):
 
     # --- 💬 MENTION HANDLER ---
     async def on_message(self, message):
-        if message.author.bot: 
+        # ✅ CRITICAL FIX: super().on_message(message) chalana zaroori hai taaki
+        # Cogs ke @commands.Cog.listener() aur commands dono kaam karein!
+        if message.author.bot:
+            await super().on_message(message)
             return
 
         bot_mentioned = self.user in message.mentions
@@ -192,17 +195,21 @@ class ALISHA(commands.Bot):
             
             if "harsh" in content:
                 await message.reply(f"{crown} **Harsh** is the authorized software architect and core platform systems developer for Alisha.")
+                await super().on_message(message)
                 return
             elif any(word in content for word in ["owner", "creator", "maker"]):
                 await message.reply(f"{admin} This enterprise system infrastructure is strictly managed, deployed, and owned by **Harsh**.")
+                await super().on_message(message)
                 return
             elif content == "":
                 prefix_data = self.command_prefix(self, message)
                 current_prefix = prefix_data[0] if isinstance(prefix_data, list) else prefix_data
                 await message.reply(f"{v} Greetings. I am **Alisha**, optimized by **Harsh**. Your configuration prefix is `{current_prefix}`. Use `{current_prefix}help` to access service modules. {heart} {mor}")
+                await super().on_message(message)
                 return
 
-        await self.process_commands(message)
+        # Yeh automatically commands aur saare Cogs ke on_message listeners ko trigger karega
+        await super().on_message(message)
 
 # --- ⚙️ HYBRID ROUTING COG INTEGRATION ---
 class CoreCommands(commands.Cog):
@@ -423,4 +430,3 @@ if __name__ == "__main__":
         bot.run(token)
     else:
         print("❌ Fatal Error: Environment variable configuration token missing.")
-        
