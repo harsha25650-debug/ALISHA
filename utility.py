@@ -4,38 +4,63 @@ from discord import app_commands
 import json
 import os
 
-# Yahan apni Discord User ID daal dein (Owner ke liye permanent access)
-OWNER_IDS = {1140926535935725711}  
+# Owner ID (Permanent access + DM Privacy Lock)
+OWNER_IDS = {1140926535935725711}
 ACCESS_FILE = "dm_access.json"
+LOG_ROUTES_FILE = "dm_log_routes.json"
+
 
 class Utility(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.dm_cache = {}
-        self.authorized_users = self.load_access()
+        self.authorized_users = self.load_json_set(ACCESS_FILE)
+        # Format: { "target_user_id": channel_id }
+        self.dm_log_channels = self.load_json_dict(LOG_ROUTES_FILE)
+        # Format: { log_channel_msg_id: (target_user_id, original_dm_msg_id) }
+        self.forwarded_msg_map = {}
 
-    # 📂 JSON Storage Helpers (Taaki restart ke baad bhi access save rahe)
-    def load_access(self) -> set:
-        if os.path.exists(ACCESS_FILE):
+    # 📂 JSON Storage Helpers
+    def load_json_set(self, filepath: str) -> set:
+        if os.path.exists(filepath):
             try:
-                with open(ACCESS_FILE, "r") as f:
+                with open(filepath, "r") as f:
                     return set(json.load(f))
             except Exception:
                 return set()
         return set()
 
-    def save_access(self):
-        with open(ACCESS_FILE, "w") as f:
-            json.dump(list(self.authorized_users), f)
+    def save_json_set(self, filepath: str, data: set):
+        with open(filepath, "w") as f:
+            json.dump(list(data), f)
 
-    # 🔐 Permission Check (Owner + ?dmaccess wale log)
-    def has_dm_permission(self, user_id: int) -> bool:
+    def load_json_dict(self, filepath: str) -> dict:
+        if os.path.exists(filepath):
+            try:
+                with open(filepath, "r") as f:
+                    return json.load(f)
+            except Exception:
+                return {}
+        return {}
+
+    def save_json_dict(self, filepath: str, data: dict):
+        with open(filepath, "w") as f:
+            json.dump(data, f)
+
+    # 🔐 Permission & Owner Privacy Helpers
+    def is_owner_user(self, user_id: int) -> bool:
         return (
             user_id in OWNER_IDS
             or user_id == getattr(self.bot, "owner_id", None)
             or user_id in getattr(self.bot, "owner_ids", set())
-            or user_id in self.authorized_users
         )
+
+    def has_dm_permission(self, user_id: int) -> bool:
+        return self.is_owner_user(user_id) or user_id in self.authorized_users
+
+    def is_owner_protected(self, target_id: int, requester_id: int) -> bool:
+        # Agar target owner hai aur requester khud owner nahi hai, toh block karein
+        return self.is_owner_user(target_id) and not self.is_owner_user(requester_id)
 
     # 📢 HYBRID: SAY COMMAND
     @commands.hybrid_command(name="say", description="Execute a system text message broadcast via the application engine.")
@@ -81,25 +106,49 @@ class Utility(commands.Cog):
         v = getattr(self.bot, 'emojis_dict', {}).get("verified", "✅")
         f_red = getattr(self.bot, 'emojis_dict', {}).get("fire_red_pastel", "❌")
 
-        # Sirf Owner hi access de/hata sakta hai
-        is_owner = (
-            ctx.author.id in OWNER_IDS
-            or ctx.author.id == getattr(self.bot, "owner_id", None)
-            or ctx.author.id in getattr(self.bot, "owner_ids", set())
-            or await self.bot.is_owner(ctx.author)
-        )
-
+        is_owner = self.is_owner_user(ctx.author.id) or await self.bot.is_owner(ctx.author)
         if not is_owner:
             return await ctx.send(f"{f_red} **Authorization Failed:** Only the system owner can modify DM access permissions.", ephemeral=True)
 
         if user.id in self.authorized_users:
             self.authorized_users.remove(user.id)
-            self.save_access()
+            self.save_json_set(ACCESS_FILE, self.authorized_users)
             await ctx.send(f"{f_red} **Access Revoked:** DM module clearance removed for `{user.name}` (`{user.id}`).", ephemeral=True)
         else:
             self.authorized_users.add(user.id)
-            self.save_access()
+            self.save_json_set(ACCESS_FILE, self.authorized_users)
             await ctx.send(f"{v} **Access Granted:** DM module clearance assigned to `{user.name}` (`{user.id}`).", ephemeral=True)
+
+    # 📡 HYBRID: DMLOGHERE COMMAND (Live DM Bridge)
+    @commands.hybrid_command(name="dmloghere", description="Stream live DMs from a target user into this channel and reply directly.")
+    @app_commands.describe(user="The target user whose DMs to stream into this channel.")
+    async def dmloghere(self, ctx: commands.Context, user: discord.User):
+        v = getattr(self.bot, 'emojis_dict', {}).get("verified", "✅")
+        f_red = getattr(self.bot, 'emojis_dict', {}).get("fire_red_pastel", "❌")
+
+        if not self.has_dm_permission(ctx.author.id):
+            return await ctx.send(f"{f_red} **Access Denied:** You do not have DM bridge clearance.", ephemeral=True)
+
+        if self.is_owner_protected(user.id, ctx.author.id):
+            return await ctx.send(f"{f_red} **Security Lock:** Owner DM channels are encrypted and locked from external inspection.", ephemeral=True)
+
+        if not ctx.guild:
+            return await ctx.send(f"{f_red} **Invalid Context:** Run this command inside a server text channel.", ephemeral=True)
+
+        target_key = str(user.id)
+
+        # Toggle logic: Agar pehle se isi channel mein active hai toh band karein
+        if self.dm_log_channels.get(target_key) == ctx.channel.id:
+            del self.dm_log_channels[target_key]
+            self.save_json_dict(LOG_ROUTES_FILE, self.dm_log_channels)
+            return await ctx.send(f"{f_red} **DM Bridge Stopped:** Live DM stream for `{user.name}` disconnected from this channel.")
+
+        self.dm_log_channels[target_key] = ctx.channel.id
+        self.save_json_dict(LOG_ROUTES_FILE, self.dm_log_channels)
+        await ctx.send(
+            f"{v} **DM Bridge Active:** Live DMs from `{user.name}` will now stream here.\n"
+            f"💡 *Tip: Reply directly to any `{user.name}:` message sent by me in this channel to send a DM reply back.*"
+        )
 
     # 👀 HYBRID: DMPEEK COMMAND
     @commands.hybrid_command(name="dmpeek", aliases=["dmpeak"], description="Inspect recent direct message history with a target user.")
@@ -110,6 +159,9 @@ class Utility(commands.Cog):
 
         if not self.has_dm_permission(ctx.author.id):
             return await ctx.send(f"{f_red} **Access Denied:** You do not have DM inspection clearance.", ephemeral=True)
+
+        if self.is_owner_protected(user.id, ctx.author.id):
+            return await ctx.send(f"{f_red} **Security Lock:** Owner DM logs are restricted and cannot be accessed.", ephemeral=True)
 
         limit = max(1, min(limit, 50))
         await ctx.defer(ephemeral=True)
@@ -138,7 +190,6 @@ class Utility(commands.Cog):
                     user_msg_map[msg_counter] = msg
                     msg_counter += 1
 
-            # Cache mein save karein taaki ?replydm kaam kare
             self.dm_cache[ctx.author.id] = {
                 "user": user,
                 "messages": user_msg_map
@@ -175,8 +226,10 @@ class Utility(commands.Cog):
             return await ctx.send(f"{dot} **Session Expired:** Run `dmpeek @user` first to load message indices.", ephemeral=True)
 
         target_user = session["user"]
-        target_msg = session["messages"].get(msg_number)
+        if self.is_owner_protected(target_user.id, ctx.author.id):
+            return await ctx.send(f"{f_red} **Security Lock:** Owner DMs are protected.", ephemeral=True)
 
+        target_msg = session["messages"].get(msg_number)
         if not target_msg:
             return await ctx.send(f"{f_red} **Invalid Index:** Message `{msg_number}` not found in the active session.", ephemeral=True)
 
@@ -190,10 +243,76 @@ class Utility(commands.Cog):
         except Exception as e:
             await ctx.send(f"{dot} **Internal Operation Fault:** `{str(e)}`", ephemeral=True)
 
+    # 🔄 LISTENER: LIVE DM INCOMING & DIRECT REPLY BRIDGE
+    @commands.Cog.listener()
+    async def on_message(self, message: discord.Message):
+        # Bot ke messages ignore karein (lekin agar bot ne kisi ko DM bheja hai toh log channel mein dikha dein)
+        if message.author == self.bot.user:
+            if isinstance(message.channel, discord.DMChannel) and message.channel.recipient:
+                recipient_id = str(message.channel.recipient.id)
+                if recipient_id in self.dm_log_channels and not self.is_owner_user(message.channel.recipient.id):
+                    log_channel = self.bot.get_channel(self.dm_log_channels[recipient_id])
+                    if log_channel:
+                        content = message.content if message.content else "[Media / Embed]"
+                        await log_channel.send(f"**{self.bot.user.name} (BOT):** {content}")
+            return
+
+        # 1️⃣ CASE A: Target user ne Bot ko DM bheja -> Log channel mein forward karein
+        if isinstance(message.channel, discord.DMChannel):
+            sender_id = str(message.author.id)
+
+            # Owner ke DMs kabhi bhi kisi channel mein log nahi honge
+            if self.is_owner_user(message.author.id):
+                return
+
+            if sender_id in self.dm_log_channels:
+                log_channel = self.bot.get_channel(self.dm_log_channels[sender_id])
+                if log_channel:
+                    content = message.content if message.content else "[Media / Embed]"
+                    if message.attachments:
+                        urls = " ".join(att.url for att in message.attachments)
+                        content += f" {urls}"
+
+                    sent_log = await log_channel.send(f"**{message.author.name}:** {content}")
+                    # Is log message ki ID ko original DM message ke saath link karein
+                    self.forwarded_msg_map[sent_log.id] = (message.author.id, message.id)
+            return
+
+        # 2️⃣ CASE B: Authorized user ne Log Channel mein Bot ke msg par Reply kiya -> Target ko DM bhejein
+        if message.guild and message.reference and message.reference.message_id:
+            ref_id = message.reference.message_id
+            if ref_id in self.forwarded_msg_map:
+                if not self.has_dm_permission(message.author.id):
+                    return
+
+                target_user_id, original_dm_id = self.forwarded_msg_map[ref_id]
+
+                if self.is_owner_protected(target_user_id, message.author.id):
+                    return
+
+                try:
+                    target_user = self.bot.get_user(target_user_id) or await self.bot.fetch_user(target_user_id)
+                    dm_channel = target_user.dm_channel or await target_user.create_dm()
+
+                    try:
+                        # Original DM message ko quote/reply karte hue bhejein
+                        orig_msg = await dm_channel.fetch_message(original_dm_id)
+                        await orig_msg.reply(message.content)
+                    except Exception:
+                        # Fallback agar original DM fetch na ho paye
+                        await dm_channel.send(message.content)
+
+                    await message.add_reaction("✅")
+                except discord.Forbidden:
+                    await message.channel.send(f"❌ **Delivery Failed:** `{target_user_id}` has DMs closed or blocked the bot.")
+                except Exception as e:
+                    await message.channel.send(f"⚠️ **Error:** `{e}`")
+
     # ❗ STRUCTURAL UTILITY ERROR MANAGER
     @say.error
     @dm.error
     @dmaccess.error
+    @dmloghere.error
     @dmpeek.error
     @replydm.error
     async def utility_error(self, ctx: commands.Context, error: Exception):
@@ -205,6 +324,6 @@ class Utility(commands.Cog):
         else:
             await ctx.send(f"{dot} **Execution Exception Triggered:** `{str(error)}`", ephemeral=True)
 
+
 async def setup(bot):
     await bot.add_cog(Utility(bot))
-            
