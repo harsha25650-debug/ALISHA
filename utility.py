@@ -25,7 +25,7 @@ class Utility(commands.Cog):
         if os.path.exists(filepath):
             try:
                 with open(filepath, "r") as f:
-                    return set(json.load(f))
+                    return {int(x) for x in json.load(f)}
             except Exception:
                 return set()
         return set()
@@ -47,12 +47,13 @@ class Utility(commands.Cog):
         with open(filepath, "w") as f:
             json.dump(data, f)
 
-    # 🔐 Permission & Owner Privacy Helpers
+    # 🔐 Permission & Owner Privacy Helpers (NoneType crash fixed)
     def is_owner_user(self, user_id: int) -> bool:
+        bot_owner_ids = getattr(self.bot, "owner_ids", None) or set()
         return (
             user_id in OWNER_IDS
             or user_id == getattr(self.bot, "owner_id", None)
-            or user_id in getattr(self.bot, "owner_ids", set())
+            or user_id in bot_owner_ids
         )
 
     def has_dm_permission(self, user_id: int) -> bool:
